@@ -11,6 +11,8 @@ import type {
   ChapterResult,
 } from '@/types/komiku';
 import type { Source } from './types';
+import { parseDate } from '@/lib/parse-date';
+import { fetchLog, fetchWarn } from '@/lib/log';
 
 const BASE_URL = 'https://komiku.online';
 
@@ -51,8 +53,8 @@ async function fetchHtml(
   url: string,
   options: { retries?: number; timeoutMs?: number } = {}
 ): Promise<string> {
-  const retries = options.retries ?? 4;
-  const timeoutMs = options.timeoutMs ?? 25000;
+  const retries = options.retries ?? 2;
+  const timeoutMs = options.timeoutMs ?? 9000;
 
   let lastError: unknown = null;
 
@@ -61,8 +63,8 @@ async function fetchHtml(
     const timer = setTimeout(() => controller.abort(), timeoutMs);
 
     try {
-      console.log(
-        `[FETCH komiku] ${attempt > 0 ? `retry #${attempt} ` : ''}GET ${url}`
+      fetchLog(
+        `[komiku] ${attempt > 0 ? `retry #${attempt} ` : ''}GET ${url}`
       );
 
       const res = await undiciFetch(url, {
@@ -86,10 +88,15 @@ async function fetchHtml(
         err instanceof Error && (err as any).cause
           ? ` (cause: ${String((err as any).cause)})`
           : '';
-      console.warn(
-        `[FETCH komiku] attempt ${attempt + 1}/${retries + 1} failed${cause}`,
+      fetchWarn(
+        `[komiku] attempt ${attempt + 1}/${retries + 1} failed${cause}`,
         err instanceof Error ? err.message : err
       );
+
+      // Error 4xx (404/403) tidak akan berubah walau diulang.
+      if (err instanceof Error && /HTTP 4\d\d/.test(err.message)) {
+        throw err;
+      }
 
       if (attempt < retries) {
         const delay = 800 * Math.pow(2, attempt);
@@ -110,6 +117,142 @@ async function fetchHtml(
       : String(lastError);
 
   throw new Error(`fetch failed: ${url} — ${causeMsg}`);
+}
+
+// ============================================================
+// PETA TANGGAL UPDATE — dari sitemap Komiku
+// ------------------------------------------------------------
+// Kartu di halaman listing Komiku TIDAK memuat tanggal. Sitemap
+// menyediakan <loc> + <lastmod> per judul (±7.300 entri) dan nilainya
+// sama dengan tanggal chapter terbaru. Jadi cukup 2 request, di-cache,
+// lalu dipakai untuk mengisi `latest_chapter_time` di semua kartu —
+// supaya tampilannya konsisten dengan sumber Shinigami.
+// ============================================================
+const UPDATE_SITEMAPS = [
+  `${BASE_URL}/sitemap-komik-1.xml`,
+  `${BASE_URL}/sitemap-komik-2.xml`,
+];
+
+const UPDATE_MAP_TTL_MS = 30 * 60 * 1000; // 30 menit
+const UPDATE_MAP_TIMEOUT_MS = 12_000;
+
+// Path yang bukan halaman komik (jaga-jaga kalau ikut masuk sitemap).
+const RESERVED_SLUGS = new Set([
+  'manga', 'manhwa', 'manhua', 'baca', 'genre', 'page', 'abjad',
+  'populer', 'terbaru', 'daftar-komik', 'dmca', 'privacy-policy',
+  'terms', 'contact',
+]);
+
+let updateMapCache: { fetchedAt: number; map: Map<string, number> } | null =
+  null;
+let updateMapInFlight: Promise<Map<string, number>> | null = null;
+
+/** "https://komiku.online/the-shamans-blade/" → "the-shamans-blade" */
+function slugFromUrl(url: string): string {
+  return url
+    .replace(/^https?:\/\/[^/]+\//, '')
+    .replace(/[?#].*$/, '')
+    .replace(/^\/+|\/+$/g, '');
+}
+
+function parseSitemapEntries(xml: string): Array<[string, number]> {
+  const entries: Array<[string, number]> = [];
+  const entryRe =
+    /<loc>\s*([^<\s]+)\s*<\/loc>\s*<lastmod>\s*([^<\s]+)\s*<\/lastmod>/g;
+
+  let match: RegExpExecArray | null;
+  while ((match = entryRe.exec(xml)) !== null) {
+    const slug = slugFromUrl(match[1]);
+    if (!slug || slug.includes('.') || RESERVED_SLUGS.has(slug)) continue;
+
+    const ts = parseDate(match[2]);
+    if (ts !== undefined) entries.push([slug, ts]);
+  }
+
+  return entries;
+}
+
+async function buildUpdateMap(): Promise<Map<string, number>> {
+  const xmlDocs = await Promise.all(
+    UPDATE_SITEMAPS.map((url) =>
+      fetchHtml(url, { retries: 1, timeoutMs: UPDATE_MAP_TIMEOUT_MS }).catch(
+        (err) => {
+          fetchWarn(
+            '[komiku] sitemap gagal dimuat:',
+            url,
+            err instanceof Error ? err.message : err
+          );
+          return '';
+        }
+      )
+    )
+  );
+
+  const map = new Map<string, number>();
+  for (const xml of xmlDocs) {
+    if (!xml) continue;
+    for (const [slug, ts] of parseSitemapEntries(xml)) {
+      const prev = map.get(slug);
+      if (prev === undefined || ts > prev) map.set(slug, ts);
+    }
+  }
+
+  return map;
+}
+
+/** Peta slug → timestamp update terakhir. TTL 30 menit, anti request ganda. */
+async function getUpdateMap(): Promise<Map<string, number>> {
+  const now = Date.now();
+  if (updateMapCache && now - updateMapCache.fetchedAt < UPDATE_MAP_TTL_MS) {
+    return updateMapCache.map;
+  }
+
+  if (!updateMapInFlight) {
+    updateMapInFlight = buildUpdateMap()
+      .then((map) => {
+        // Simpan hanya kalau berhasil. Kalau gagal, pakai cache lama.
+        if (map.size > 0) {
+          updateMapCache = { fetchedAt: Date.now(), map };
+          return map;
+        }
+        return updateMapCache?.map ?? map;
+      })
+      .catch((err) => {
+        fetchWarn(
+          '[komiku] gagal membangun peta tanggal:',
+          err instanceof Error ? err.message : err
+        );
+        return updateMapCache?.map ?? new Map<string, number>();
+      })
+      .finally(() => {
+        updateMapInFlight = null;
+      });
+  }
+
+  return updateMapInFlight;
+}
+
+/** Isi `latest_chapter_time` untuk kartu yang belum punya tanggal. */
+async function attachUpdateDates(items: ComicCard[]): Promise<ComicCard[]> {
+  if (!items.length) return items;
+
+  const map = await getUpdateMap();
+  if (map.size === 0) return items;
+
+  return items.map((item) => {
+    if (typeof item.latest_chapter_time === 'number') return item;
+    const ts = map.get(item.slug);
+    return ts === undefined
+      ? item
+      : { ...item, latest_chapter_time: ts, latest_chapter_precision: 'date' };
+  });
+}
+
+/** Simpan tanggal chapter terbaru dari halaman detail (lebih akurat). */
+function rememberUpdateDate(slug: string, ts: number | undefined): void {
+  if (!slug || ts === undefined || !updateMapCache) return;
+  const prev = updateMapCache.map.get(slug);
+  if (prev === undefined || ts > prev) updateMapCache.map.set(slug, ts);
 }
 
 // ============================================================
@@ -186,11 +329,13 @@ async function getHome(): Promise<HomeResult> {
     if (card.title) items.push(card);
   });
 
+  const enriched = await attachUpdateDates(items);
+
   return {
-    total: items.length,
-    latest: items.slice(0, 20),
-    popular: items.slice(20),
-    items,
+    total: enriched.length,
+    latest: enriched.slice(0, 20),
+    popular: enriched.slice(20),
+    items: enriched,
   };
 }
 
@@ -210,7 +355,11 @@ async function getPopular(
     if (card.title) items.push(card);
   });
 
-  return { page: Number(page), total: items.length, items };
+  return {
+    page: Number(page),
+    total: items.length,
+    items: await attachUpdateDates(items),
+  };
 }
 
 async function getLatest(page: number = 1): Promise<ListResult> {
@@ -227,7 +376,11 @@ async function getLatest(page: number = 1): Promise<ListResult> {
     if (card.title) items.push(card);
   });
 
-  return { page: pageNum, total: items.length, items };
+  return {
+    page: pageNum,
+    total: items.length,
+    items: await attachUpdateDates(items),
+  };
 }
 
 async function search(
@@ -256,7 +409,7 @@ async function search(
     keyword: keyword.trim(),
     page: Number(page),
     total: results.length,
-    results,
+    results: await attachUpdateDates(results),
   };
 }
 
@@ -281,7 +434,12 @@ async function getByType(
     if (card.title) items.push(card);
   });
 
-  return { type: selectedType, page: Number(page), total: items.length, items };
+  return {
+    type: selectedType,
+    page: Number(page),
+    total: items.length,
+    items: await attachUpdateDates(items),
+  };
 }
 
 async function getByGenre(
@@ -306,7 +464,12 @@ async function getByGenre(
     if (card.title) items.push(card);
   });
 
-  return { genre: cleanSlug, page: Number(page), total: items.length, items };
+  return {
+    genre: cleanSlug,
+    page: Number(page),
+    total: items.length,
+    items: await attachUpdateDates(items),
+  };
 }
 
 async function getDetail(slugOrUrl: string): Promise<ComicDetail> {
@@ -373,7 +536,6 @@ async function getDetail(slugOrUrl: string): Promise<ComicDetail> {
     if (!chHref.includes(`/baca/${slug}-chapter-`)) return;
 
     const fullUrl = formatUrl(chHref);
-    if (chapters.some((c) => c.url === fullUrl)) return;
 
     const titleEl = $(a).find('.kmk-ch-n');
     const titleText =
@@ -384,6 +546,15 @@ async function getDetail(slugOrUrl: string): Promise<ComicDetail> {
     const dateText =
       timeEl.text().trim() || timeEl.attr('datetime') || '';
 
+    // Link yang sama bisa muncul 2×: tombol "Chapter Terbaru" di atas
+    // (tanpa <time>) lalu item di daftar chapter (ada <time>). Simpan
+    // versi yang punya tanggal supaya `last_updated` tetap akurat.
+    const existing = chapters.find((c) => c.url === fullUrl);
+    if (existing) {
+      if (!existing.date && dateText) existing.date = dateText;
+      return;
+    }
+
     chapters.push({
       title: titleText,
       slug: extractSlug(chHref),
@@ -391,6 +562,18 @@ async function getDetail(slugOrUrl: string): Promise<ComicDetail> {
       date: dateText || undefined,
     });
   });
+
+  // Tanggal update terakhir = item PERTAMA daftar chapter (urutan "Terbaru dulu").
+  // Jangan pakai nilai maksimum: sebagian judul punya chapter lama yang tanggalnya
+  // di-reset ke masa kini (contoh nyata: Chapter 01 = 1 Sep 2026), sehingga max()
+  // bisa menunjuk chapter lama, bukan chapter terbaru.
+  const firstListTime = $('.kmk-ch-list time').first();
+  const latestChapterTs =
+    parseDate(firstListTime.attr('datetime') || firstListTime.text().trim()) ??
+    parseDate(chapters.find((c) => c.date)?.date);
+
+  // Perbarui peta tanggal dengan data yang lebih akurat dari halaman detail.
+  rememberUpdateDate(slug, latestChapterTs);
 
   return {
     title,
@@ -405,6 +588,8 @@ async function getDetail(slugOrUrl: string): Promise<ComicDetail> {
     latest_chapter: chapters.length ? chapters[1] || chapters[0] : null,
     total_chapters: chapters.length,
     chapters,
+    last_updated: latestChapterTs,
+    last_updated_precision: 'date',
   };
 }
 
@@ -493,7 +678,7 @@ async function getChapter(slugOrUrl: string): Promise<ChapterResult> {
         }
         if (!mangaUrl && detail.url) mangaUrl = detail.url;
       } catch (err) {
-        console.warn('[komiku] Fallback getDetail gagal:', err);
+        fetchWarn('[komiku] Fallback getDetail gagal:', err);
       }
     }
   }

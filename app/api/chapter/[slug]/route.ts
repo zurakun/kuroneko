@@ -3,6 +3,7 @@ import { withErrorHandler, fail, rateLimited } from '@/lib/api-response';
 import { rateLimit, getClientIp } from '@/lib/rate-limit';
 import { getSource } from '@/lib/sources';
 import { parseSlug } from '@/lib/sources/utils';
+import { isHiddenSourceBlocked } from '@/lib/hidden-access';
 
 export async function GET(
   request: NextRequest,
@@ -22,6 +23,10 @@ export async function GET(
 
   if (!slug) {
     return fail('Slug nggak valid', 'BAD_REQUEST', 400);
+  }
+
+  if (isHiddenSourceBlocked(request, sourceId)) {
+    return fail('Sumber tidak ditemukan', 'NOT_FOUND', 404);
   }
 
   const result = await withErrorHandler(async () => {

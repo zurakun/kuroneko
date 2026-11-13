@@ -11,6 +11,7 @@ import type {
 } from '@/types/komiku';
 import type { Source } from './types';
 import { parseDate, formatDateShort } from '@/lib/parse-date';
+import { fetchLog, fetchWarn } from '@/lib/log';
 
 // ============================================================
 // SHINIGAMI — Pakai API resmi
@@ -74,8 +75,8 @@ async function fetchJson(path: string, retries = 2): Promise<any> {
 
     try {
       const url = `${API_BASE}${path}`;
-      console.log(
-        `[FETCH shinigami] ${attempt > 0 ? `retry #${attempt} ` : ''}GET ${url}`
+      fetchLog(
+        `[shinigami] ${attempt > 0 ? `retry #${attempt} ` : ''}GET ${url}`
       );
 
       const res = await fetch(url, {
@@ -96,10 +97,15 @@ async function fetchJson(path: string, retries = 2): Promise<any> {
       return json;
     } catch (err) {
       lastError = err;
-      console.warn(
-        `[FETCH shinigami] attempt ${attempt + 1}/${retries + 1} failed:`,
+      fetchWarn(
+        `[shinigami] attempt ${attempt + 1}/${retries + 1} failed:`,
         err instanceof Error ? err.message : err
       );
+
+      // 4xx tidak akan berubah walau diulang.
+      if (err instanceof Error && /HTTP 4\d\d/.test(err.message)) {
+        throw err;
+      }
 
       if (attempt < retries) {
         await new Promise((r) => setTimeout(r, 500 * (attempt + 1)));
@@ -185,6 +191,7 @@ function formatManga(m: any): ComicCard {
     meta: '',
     type: 'shinigami',
     latest_chapter_time: parseTimestamp(m),
+    latest_chapter_precision: 'datetime',
   };
 }
 
@@ -431,6 +438,7 @@ async function getDetail(slugOrUrl: string): Promise<ComicDetail> {
     total_chapters: chapterList.length,
     chapters: chapterList,
     last_updated: parseDate(latestRawDate),
+    last_updated_precision: 'datetime',
   };
 }
 

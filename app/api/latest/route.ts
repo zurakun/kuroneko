@@ -1,7 +1,8 @@
 import { NextResponse, type NextRequest } from 'next/server';
-import { withErrorHandler, rateLimited } from '@/lib/api-response';
+import { withErrorHandler, fail, rateLimited } from '@/lib/api-response';
 import { rateLimit, getClientIp } from '@/lib/rate-limit';
 import { getSource } from '@/lib/sources';
+import { isHiddenSourceBlocked } from '@/lib/hidden-access';
 import { parsePage } from '@/lib/validate';
 import type { SourceId } from '@/lib/sources/types';
 
@@ -12,6 +13,10 @@ export async function GET(request: NextRequest) {
 
   const sourceId = (request.nextUrl.searchParams.get('source') || 'komiku') as SourceId;
   const page = parsePage(request.nextUrl.searchParams.get('page'));
+
+  if (isHiddenSourceBlocked(request, sourceId)) {
+    return fail('Sumber tidak ditemukan', 'NOT_FOUND', 404);
+  }
 
   const result = await withErrorHandler(async () => {
     const source = getSource(sourceId);

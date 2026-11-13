@@ -1,11 +1,13 @@
 import { komikuSource } from './komiku';
 import { shinigamiSource } from './shinigami';
+import { webtoonSource } from './webtoon';
 import { manhwadesuSource } from './manhwadesu';
 import type { Source, SourceId } from './types';
 
 export const SOURCES: Record<SourceId, Source> = {
   komiku: komikuSource,
   shinigami: shinigamiSource,
+  webtoon: webtoonSource,
   manhwadesu: manhwadesuSource,
 };
 

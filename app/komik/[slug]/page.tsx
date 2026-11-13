@@ -1,24 +1,54 @@
-import { Suspense } from 'react';
+import { Suspense, cache } from 'react';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { getSourceFromCookie } from '@/lib/source-cookie';
 import { getSource } from '@/lib/sources';
+import { parseSlugWithFallback, slugWithSource } from '@/lib/sources/utils';
+import { hasHiddenAccess } from '@/lib/hidden-access';
 import { ChapterAccordion } from '@/components/chapter-accordion';
-import { RelativeTime } from '@/components/relative-time';
+import { ChapterTime } from '@/components/chapter-time';
 import type { Metadata } from 'next';
 import type { Genre } from '@/types/komiku';
+import type { SourceId } from '@/lib/sources/types';
 
 interface PageProps {
   params: Promise<{ slug: string }>;
 }
 
+// Satu kali scrape per request (metadata + konten berbagi hasil yang sama).
+const loadDetail = cache(async (sourceId: SourceId, slug: string) => {
+  const source = getSource(sourceId);
+  try {
+    return await source.getDetail(slug);
+  } catch (err) {
+    // Sumber kadang timeout sesaat — coba sekali lagi sebelum 404.
+    await new Promise((resolve) => setTimeout(resolve, sourceId === 'manhwadesu' ? 700 : 400));
+    try {
+      return await source.getDetail(slug);
+    } catch {
+      throw err;
+    }
+  }
+});
+
+/** Prefix pada URL menang; kalau tidak ada, pakai sumber dari cookie. */
+async function resolveTarget(rawSlug: string): Promise<{ sourceId: SourceId; slug: string }> {
+  const cookieSource = await getSourceFromCookie();
+  const { source, slug } = parseSlugWithFallback(rawSlug, cookieSource);
+
+  if (source === 'manhwadesu' && !(await hasHiddenAccess())) {
+    notFound();
+  }
+
+  return { sourceId: source, slug };
+}
+
 export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
-  const { slug } = await params;
+  const { slug: rawSlug } = await params;
 
   try {
-    const sourceId = await getSourceFromCookie();
-    const source = getSource(sourceId);
-    const detail = await source.getDetail(slug);
+    const { sourceId, slug } = await resolveTarget(rawSlug);
+    const detail = await loadDetail(sourceId, slug);
     return {
       title: detail.title,
       description: detail.synopsis?.slice(0, 160) || undefined,
@@ -39,13 +69,12 @@ export default function KomikDetailPage({ params }: PageProps) {
 }
 
 async function DetailContent({ params }: PageProps) {
-  const { slug } = await params;
+  const { slug: rawSlug } = await params;
+  const { sourceId, slug } = await resolveTarget(rawSlug);
 
   let detail;
   try {
-    const sourceId = await getSourceFromCookie();
-    const source = getSource(sourceId);
-    detail = await source.getDetail(slug);
+    detail = await loadDetail(sourceId, slug);
   } catch {
     notFound();
   }
@@ -73,7 +102,9 @@ async function DetailContent({ params }: PageProps) {
           <div className="detail-actions">
             {detail.first_chapter ? (
               <Link
-                href={`/baca/${detail.first_chapter.slug}`}
+                href={`/baca/${encodeURIComponent(
+                  slugWithSource(sourceId, detail.first_chapter.slug)
+                )}`}
                 className="btn btn-primary"
               >
                 Baca dari awal
@@ -87,7 +118,9 @@ async function DetailContent({ params }: PageProps) {
             {detail.latest_chapter &&
               detail.latest_chapter.slug !== detail.first_chapter?.slug && (
                 <Link
-                  href={`/baca/${detail.latest_chapter.slug}`}
+                  href={`/baca/${encodeURIComponent(
+                    slugWithSource(sourceId, detail.latest_chapter.slug)
+                  )}`}
                   className="btn btn-secondary"
                 >
                   Chapter terbaru
@@ -111,15 +144,19 @@ async function DetailContent({ params }: PageProps) {
               <span className="info-value">
                 {detail.genres.length > 0 ? (
                   <span className="info-chips">
-                    {detail.genres.map((g: Genre) => (
-                      <Link
-                        key={g.slug}
-                        href={`/genre/${g.slug}`}
-                        className="genre-chip"
-                      >
-                        {g.name}
-                      </Link>
-                    ))}
+                    {detail.genres.map((g: Genre) => {
+                      // FIX: Bersihin prefix 'genre/' kalau ada
+                      const cleanSlug = g.slug.replace(/^genre\//, '');
+                      return (
+                        <Link
+                          key={cleanSlug}
+                          href={`/genre/${cleanSlug}`}
+                          className="genre-chip"
+                        >
+                          {g.name}
+                        </Link>
+                      );
+                    })}
                   </span>
                 ) : (
                   '-'
@@ -128,9 +165,14 @@ async function DetailContent({ params }: PageProps) {
             </div>
 
             <div className="info-row">
-              <span className="info-label">Jumlah Chapter</span>
+              <span className="info-label">
+                {detail.chapter_unit === 'episode'
+                  ? 'Jumlah Episode'
+                  : 'Jumlah Chapter'}
+              </span>
               <span className="info-value">
-                {detail.total_chapters} chapter
+                {detail.total_chapters}{' '}
+                {detail.chapter_unit === 'episode' ? 'episode' : 'chapter'}
               </span>
             </div>
 
@@ -138,7 +180,11 @@ async function DetailContent({ params }: PageProps) {
               <div className="info-row">
                 <span className="info-label">Terakhir Update</span>
                 <span className="info-value">
-                  <RelativeTime timestamp={detail.last_updated!} />
+                  <ChapterTime
+                    timestamp={detail.last_updated!}
+                    precision={detail.last_updated_precision}
+                    full
+                  />
                 </span>
               </div>
             )}
@@ -155,7 +201,7 @@ async function DetailContent({ params }: PageProps) {
 
       {detail.chapters.length > 0 && (
         <section className="detail-section">
-          <ChapterAccordion chapters={detail.chapters} />
+          <ChapterAccordion chapters={detail.chapters} sourceId={sourceId} />
         </section>
       )}
     </>

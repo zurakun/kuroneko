@@ -3,14 +3,18 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import type { ChapterLink } from '@/types/komiku';
+import type { SourceId } from '@/lib/sources/types';
+import { slugWithSource } from '@/lib/sources/utils';
 
 interface ChapterAccordionProps {
   chapters: ChapterLink[];
+  sourceId: SourceId;
   defaultOpen?: boolean;
 }
 
 export function ChapterAccordion({
   chapters,
+  sourceId,
   defaultOpen,
 }: ChapterAccordionProps) {
   const shouldOpenDefault = defaultOpen ?? chapters.length <= 10;
@@ -37,7 +41,10 @@ export function ChapterAccordion({
         <ul className="chapter-list">
           {chapters.map((ch) => (
             <li key={ch.slug}>
-              <Link href={`/baca/${ch.slug}`} className="chapter-item">
+              <Link
+                href={`/baca/${encodeURIComponent(slugWithSource(sourceId, ch.slug))}`}
+                className="chapter-item"
+              >
                 <span className="chapter-radio" aria-hidden="true" />
                 <span className="chapter-title">{ch.title}</span>
                 {ch.date && <span className="chapter-date">{ch.date}</span>}

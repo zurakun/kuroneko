@@ -1,6 +1,11 @@
 import * as cheerio from 'cheerio';
+import { getManhwadesuBaseUrl } from './manhwadesu-base';
+import { fetchWarn } from './log';
 
-const BASE_URL = 'https://manhwadesu.wiki';
+// Domain upstream bisa berganti-ganti (blokir Kominfo), jadi bisa
+// dioverride lewat env MANHWADESU_BASE_URL di .env.local.
+// Nilai lokal/aplikasi sendiri otomatis ditolak (lihat manhwadesu-base.ts).
+const BASE_URL = getManhwadesuBaseUrl();
 
 const HEADERS = {
   'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
@@ -10,16 +15,20 @@ const HEADERS = {
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
-async function fetchWithRetry(url: string, options: any = {}, retries = 3): Promise<Response> {
+async function fetchWithRetry(url: string, options: any = {}, retries = 2): Promise<Response> {
   for (let i = 0; i < retries; i++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
     try {
-      const res = await fetch(url, options);
+      const res = await fetch(url, { ...options, signal: controller.signal });
+      clearTimeout(timer);
       if (!res.ok) {
         if (res.status >= 400 && res.status < 500) return res;
         throw new Error(`HTTP ${res.status}`);
       }
       return res;
     } catch (err: any) {
+      clearTimeout(timer);
       if (i === retries - 1) throw err;
       await sleep(Math.pow(2, i) * 1000);
     }
@@ -38,16 +47,36 @@ function extractSlug(url: string): string {
   return url.replace(/^https?:\/\/[^/]+/, '').replace(/^\/komik\//, '').replace(/^\//, '').replace(/\/$/, '');
 }
 
+/** Ambil URL gambar terbaik dari <img> (lazy-load punya banyak atribut). */
+function pickImage(imgEl: cheerio.Cheerio<any>): string {
+  const srcset = imgEl.attr('data-lazy-srcset') || imgEl.attr('srcset') || '';
+  const candidates = [
+    imgEl.attr('data-lazy-src'),
+    imgEl.attr('data-src'),
+    imgEl.attr('data-original'),
+    imgEl.attr('src'),
+    srcset.split(',')[0]?.trim().split(/\s+/)[0],
+  ];
+
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    let url = candidate.trim();
+    if (!url || url.startsWith('data:')) continue;
+    if (url.startsWith('//')) url = 'https:' + url;
+    if (url.startsWith('/')) url = BASE_URL + url;
+    return url;
+  }
+  return '';
+}
+
 function parseComicList($: cheerio.CheerioAPI): any[] {
   const items: any[] = [];
+
   $('.listupd .bs').each((_, el) => {
     const linkEl = $(el).find('.bsx a').first();
     const href = linkEl.attr('href') || '';
     const title = $(el).find('.bigor .tt').text().trim();
-    
-    // Cek src atau data-lazy-src, pastiin bukan data: placeholder
-    let img = $(el).find('.limit img').attr('data-lazy-src') || $(el).find('.limit img').attr('src') || '';
-    if (img.startsWith('data:')) img = ''; 
+    const img = pickImage($(el).find('.limit img').first());
 
     const ch = $(el).find('.adds .epxs').text().trim();
     if (title && href) items.push({ title, slug: extractSlug(href), url: formatUrl(href), thumbnail: img, latest_chapter: ch });
@@ -57,9 +86,7 @@ function parseComicList($: cheerio.CheerioAPI): any[] {
       const linkEl = $(el).find('.luf a.series').first();
       const href = linkEl.attr('href') || '';
       const title = $(el).find('.luf h4').text().trim();
-      
-      let img = $(el).find('.imgu img').attr('data-lazy-src') || $(el).find('.imgu img').attr('src') || '';
-      if (img.startsWith('data:')) img = '';
+      const img = pickImage($(el).find('.imgu img').first());
 
       const latestChapterEl = $(el).find('.luf ul li a').first();
       if (title && href) items.push({ title, slug: extractSlug(href), url: formatUrl(href), thumbnail: img, latest_chapter: latestChapterEl.text().trim() });
@@ -108,13 +135,46 @@ export async function getDetail(slugOrUrl: string) {
   });
 
   const chapters: any[] = [];
-  $('a[href*="-chapter-"]').each((_, el) => {
-    const chHref = $(el).attr('href') || '';
-    const chTitle = $(el).text().trim();
-    if (chHref && !chapters.some(c => c.url === chHref)) {
-      chapters.push({ title: chTitle || chHref.split('/').pop(), slug: extractSlug(chHref), url: formatUrl(chHref), date: $(el).parent().find('.dt').text().trim() || 'Unknown' });
+
+  // Struktur theme mangareader: .eplister li > .eph-num > a > .chapternum + .chapterdate
+  $('.eplister li').each((_, el) => {
+    const link = $(el).find('.eph-num a').first();
+    const chHref = link.attr('href') || $(el).find('a[href*="-chapter-"]').first().attr('href') || '';
+    if (!chHref) return;
+
+    const title =
+      $(el).find('.chapternum').text().trim() ||
+      link.text().replace(/\s+/g, ' ').trim();
+    const date = $(el).find('.chapterdate').text().trim();
+
+    if (!chapters.some((c) => c.url === chHref)) {
+      chapters.push({
+        title: title || chHref.split('/').filter(Boolean).pop(),
+        slug: extractSlug(chHref),
+        url: formatUrl(chHref),
+        date: date || undefined,
+      });
     }
   });
+
+  // Fallback theme lain: ambil semua anchor chapter.
+  if (chapters.length === 0) {
+    $('a[href*="-chapter-"]').each((_, el) => {
+      const chHref = $(el).attr('href') || '';
+      if (!chHref) return;
+      if (chapters.some((c) => c.url === chHref)) return;
+
+      const title = $(el).text().replace(/\s+/g, ' ').trim();
+      const date = $(el).parent().find('.dt, time, .chapterdate').text().trim();
+
+      chapters.push({
+        title: title || chHref.split('/').filter(Boolean).pop(),
+        slug: extractSlug(chHref),
+        url: formatUrl(chHref),
+        date: date || undefined,
+      });
+    });
+  }
   return { title, slug, url, thumbnail, synopsis, info, genres, total_chapters: chapters.length, chapters };
 }
 
@@ -128,38 +188,81 @@ export async function getChapter(slugOrUrl: string) {
   const $ = cheerio.load(html);
 
   const title = $('.entry-title').text().trim() || $('h1').text().trim();
+
   let images: string[] = [];
+  let prevUrl: string | null = null;
+  let nextUrl: string | null = null;
 
-  $('img').each((_, el) => {
-    const src = $(el).attr('src') || $(el).attr('data-src') || $(el).attr('data-lazy-src') || $(el).attr('data-original');
-    // ABAIKAN data:image dan logo
-    if (!src || src.startsWith('data:') || /logo|favicon|fav\.png|public\/|assets|theme|banner|iklan|thumbnail|noimg/i.test(src)) return;
-    
-    let finalSrc = src.trim();
-    if (finalSrc.startsWith('//')) finalSrc = 'https:' + finalSrc;
-    if (finalSrc.startsWith('/')) finalSrc = BASE_URL + finalSrc;
-    if (finalSrc.startsWith('http')) images.push(finalSrc);
-  });
+  // Theme mangareader menaruh daftar gambar di: ts_reader.run({...})
+  const readerMatch = html.match(/ts_reader\.run\((\{[\s\S]*?\})\);/);
+  if (readerMatch) {
+    try {
+      const data = JSON.parse(readerMatch[1]) as {
+        sources?: { source?: string; images?: string[] }[];
+        prevUrl?: string;
+        nextUrl?: string;
+      };
 
-  // Fallback logic kalau gambar kosong
-  if (images.length === 0) {
-    const match = html.match(/https?:\/\/[^"'\s]+image-1\.(?:webp|jpg|png)/i);
-    if (match) images.push(match[0]);
-  }
-  if (images.length === 1 && images[0].includes('image-1.')) {
-    const baseUrl = images[0].split('image-1.')[0];
-    const ext = images[0].split('.').pop();
-    for (let i = 2; i <= 30; i++) images.push(`${baseUrl}image-${i}.${ext}`);
-  }
-  if (images.length === 0) {
-    const matchSlug = slug.match(/(.+)-chapter-(\d+)/i);
-    if (matchSlug) {
-      const baseUrl = `https://cdn.gilakomik.id/${matchSlug[1]}/chapter-${matchSlug[2]}/`;
-      for (let i = 1; i <= 30; i++) images.push(`${baseUrl}image-${i}.webp`);
+      const firstSource = data.sources?.[0];
+      if (Array.isArray(firstSource?.images)) {
+        images = firstSource.images
+          .map((src) => String(src).replace(/\\\//g, '/').trim())
+          .filter((src) => /^https?:\/\//i.test(src));
+      }
+
+      prevUrl = data.prevUrl || null;
+      nextUrl = data.nextUrl || null;
+    } catch (err) {
+      fetchWarn('[manhwadesu] gagal parse ts_reader:', err);
     }
   }
+
+  // Fallback: gambar biasa di halaman (abaikan iklan/logo/ikon).
+  if (images.length === 0) {
+    $('img').each((_, el) => {
+      const src =
+        $(el).attr('src') ||
+        $(el).attr('data-src') ||
+        $(el).attr('data-lazy-src') ||
+        $(el).attr('data-original');
+      if (!src || src.startsWith('data:')) return;
+      if (
+        /logo|favicon|button|icon|avatar|emoji|banner|iklan|ads|thumbnail|noimg|histats|yandex|blogspot/i.test(
+          src
+        )
+      ) {
+        return;
+      }
+
+      let finalSrc = src.trim();
+      if (finalSrc.startsWith('//')) finalSrc = 'https:' + finalSrc;
+      if (finalSrc.startsWith('/')) finalSrc = BASE_URL + finalSrc;
+      if (/^https?:\/\//i.test(finalSrc)) images.push(finalSrc);
+    });
+  }
+
+  // Fallback terakhir: pola image-1.webp dari og:image, generate 1..N.
+  if (images.length === 0) {
+    const match = html.match(
+      /https?:\/\/[^"'\s\\]+image-1\.(?:webp|jpg|jpeg|png)/i
+    );
+    if (match) {
+      const baseUrl = match[0].split('image-1.')[0];
+      const ext = match[0].split('.').pop();
+      for (let i = 1; i <= 60; i++) images.push(`${baseUrl}image-${i}.${ext}`);
+    }
+  }
+
   images = [...new Set(images)];
-  return { title, url, total_images: images.length, images };
+
+  return {
+    title,
+    url,
+    total_images: images.length,
+    images,
+    prev_url: prevUrl,
+    next_url: nextUrl,
+  };
 }
 
 export async function getPopular() {
@@ -171,12 +274,50 @@ export async function getPopular() {
     const linkEl = $(el).find('.bsx a').first();
     const href = linkEl.attr('href') || '';
     const title = $(el).find('.bigor .tt').text().trim();
-    let img = $(el).find('.limit img').attr('data-lazy-src') || $(el).find('.limit img').attr('src') || '';
-    if (img.startsWith('data:')) img = '';
+    const img = pickImage($(el).find('.limit img').first());
     const ch = $(el).find('.adds .epxs').text().trim();
     if (title && href) items.push({ title, slug: extractSlug(href), url: formatUrl(href), thumbnail: img, latest_chapter: ch });
   });
   return { total: items.length, items };
+}
+
+export async function search(keyword: string, page = 1) {
+  const pageNum = Number(page) || 1;
+  const params = new URLSearchParams({ s: keyword.trim() });
+  if (pageNum > 1) params.set('page', String(pageNum));
+
+  const res = await fetchWithRetry(`${BASE_URL}/?${params.toString()}`, {
+    headers: HEADERS,
+  });
+  if (!res.ok) throw new Error(`Gagal cari komik (${res.status})`);
+
+  const $ = cheerio.load(await res.text());
+  const items = parseComicList($);
+  return { page: pageNum, total: items.length, items };
+}
+
+export async function getByGenre(slug: string, page = 1) {
+  const pageNum = Number(page) || 1;
+  const clean = String(slug || '').trim().replace(/^\/+|\/+$/g, '');
+  if (!clean) return { page: pageNum, total: 0, items: [] as any[] };
+
+  // Beberapa versi theme pakai /genres/, sebagian /genre/.
+  const bases = [`${BASE_URL}/genres/${clean}/`, `${BASE_URL}/genre/${clean}/`];
+
+  for (const base of bases) {
+    try {
+      const url = pageNum > 1 ? `${base.replace(/\/$/, '')}/page/${pageNum}/` : base;
+      const res = await fetchWithRetry(url, { headers: HEADERS });
+      if (!res.ok) continue;
+      const $ = cheerio.load(await res.text());
+      const items = parseComicList($);
+      if (items.length) return { page: pageNum, total: items.length, items };
+    } catch {
+      // coba kandidat berikutnya
+    }
+  }
+
+  return { page: pageNum, total: 0, items: [] as any[] };
 }
 
 export async function getRandom() {

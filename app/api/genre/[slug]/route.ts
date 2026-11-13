@@ -3,6 +3,7 @@ import { withErrorHandler, fail, rateLimited } from '@/lib/api-response';
 import { rateLimit, getClientIp } from '@/lib/rate-limit';
 import { getSource } from '@/lib/sources';
 import { parsePage } from '@/lib/validate';
+import { isHiddenSourceBlocked } from '@/lib/hidden-access';
 import type { SourceId } from '@/lib/sources/types';
 
 export async function GET(
@@ -16,6 +17,10 @@ export async function GET(
   const { slug } = await params;
   const sourceId = (request.nextUrl.searchParams.get('source') || 'komiku') as SourceId;
   const page = parsePage(request.nextUrl.searchParams.get('page'));
+
+  if (isHiddenSourceBlocked(request, sourceId)) {
+    return fail('Sumber tidak ditemukan', 'NOT_FOUND', 404);
+  }
 
   if (!slug) return fail('Genre nggak valid', 'BAD_REQUEST', 400);
 

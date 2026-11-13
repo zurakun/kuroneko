@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server';
+import { getManhwadesuBaseUrl } from '@/lib/manhwadesu-base';
 
 const ALLOWED_HOSTS = new Set<string>([
   'static.anipop.xyz',
@@ -11,14 +12,10 @@ const ALLOWED_HOSTS = new Set<string>([
   'manga.gogoanime.fit',
   'gogoanime.fit',
   'assets.shngm.id',
-  'manhwadesu.wiki',
-  'cdn.gilakomik.id',
+  'webtoon-phinf.pstatic.net',
   'i0.wp.com',
   'i1.wp.com',
   'i2.wp.com',
-  'i3.wp.com',
-  'blogger.googleusercontent.com',
-  'blogspot.com',
 ]);
 
 const ALLOWED_SUFFIXES = [
@@ -28,12 +25,41 @@ const ALLOWED_SUFFIXES = [
   '.googiane.com',
   '.gogoanime.fit',
   '.shngm.id',
-  '.manhwadesu.wiki',
-  '.gilakomik.id',
+  '.pstatic.net',
   '.wp.com',
-  '.googleusercontent.com',
-  '.blogspot.com',
 ];
+
+// ============================================================
+// SUMBER HIDDEN (Manhwadesu) — domainnya bisa berubah
+// ============================================================
+const HIDDEN_BASE = getManhwadesuBaseUrl();
+let HIDDEN_HOST = '';
+let HIDDEN_SUFFIX = '';
+
+try {
+  HIDDEN_HOST = new URL(HIDDEN_BASE).hostname.toLowerCase();
+  const parts = HIDDEN_HOST.split('.');
+  HIDDEN_SUFFIX = parts.length >= 2 ? `.${parts.slice(-2).join('.')}` : '';
+} catch {
+  HIDDEN_HOST = '';
+}
+
+// CDN/gambar yang dipakai sumber hidden (termasuk cadangan yang dikenal).
+for (const host of [
+  HIDDEN_HOST,
+  'manhwadesu.rest',
+  'manhwadesu.wiki',
+  'manhwadesu.com',
+  'gilakomik.id',
+  'cdn.gilakomik.id',
+  'mangapoi.asia',
+].filter(Boolean)) {
+  ALLOWED_HOSTS.add(host as string);
+}
+
+for (const suffix of [HIDDEN_SUFFIX, '.manhwadesu.rest', '.manhwadesu.wiki', '.gilakomik.id'].filter(Boolean)) {
+  if (!ALLOWED_SUFFIXES.includes(suffix)) ALLOWED_SUFFIXES.push(suffix);
+}
 
 function isAllowedHost(hostname: string): boolean {
   const clean = hostname.toLowerCase();
@@ -57,11 +83,22 @@ function isPrivateHostname(hostname: string): boolean {
   return false;
 }
 
+// Referer per host
 function getRefererFor(hostname: string): string {
   const clean = hostname.toLowerCase();
   if (clean.endsWith('.shngm.id')) return 'https://11.shinigami.asia/';
-  if (clean.includes('manhwadesu') || clean.includes('gilakomik') || clean.includes('wp.com') || clean.includes('googleusercontent')) {
-    return 'https://manhwadesu.wiki/';
+  if (clean.endsWith('.pstatic.net')) return 'https://www.webtoons.com/';
+  if (clean.endsWith('.wp.com')) {
+    return HIDDEN_BASE.endsWith('/') ? HIDDEN_BASE : `${HIDDEN_BASE}/`;
+  }
+  if (
+    HIDDEN_HOST &&
+    (clean === HIDDEN_HOST ||
+      (HIDDEN_SUFFIX && clean.endsWith(HIDDEN_SUFFIX)) ||
+      clean.endsWith('.gilakomik.id') ||
+      clean.endsWith('.manhwadesu.wiki'))
+  ) {
+    return HIDDEN_BASE.endsWith('/') ? HIDDEN_BASE : `${HIDDEN_BASE}/`;
   }
   if (clean.endsWith('.anipop.xyz') || clean.endsWith('.gogoanime.fit') || clean.endsWith('.googiane.com') || clean.endsWith('.komiku.online') || clean.endsWith('.komiku.org')) {
     return 'https://komiku.online/';
@@ -77,19 +114,27 @@ interface ValidationResult {
 }
 
 function validateUrl(raw: string): ValidationResult {
-  if (!raw || typeof raw !== 'string') return { ok: false, error: 'Missing "url" param', code: 'BAD_REQUEST' };
-  if (raw.length > 2048) return { ok: false, error: 'URL terlalu panjang', code: 'BAD_REQUEST' };
-  let parsed: URL;
-  try { parsed = new URL(raw); } catch { return { ok: false, error: 'Invalid URL', code: 'BAD_REQUEST' }; }
-  
-  // TAMBAHAN: Blokir data: URI
-  if (parsed.protocol === 'data:') {
-    return { ok: false, error: 'Data URI tidak diizinkan', code: 'FORBIDDEN_PROTOCOL' };
+  if (!raw || typeof raw !== 'string') {
+    return { ok: false, error: 'Missing "url" param', code: 'BAD_REQUEST' };
   }
-
-  if (parsed.protocol !== 'https:') return { ok: false, error: `Protocol "${parsed.protocol}" nggak diizinkan`, code: 'FORBIDDEN_PROTOCOL' };
-  if (isPrivateHostname(parsed.hostname)) return { ok: false, error: 'Host privat nggak diizinkan', code: 'FORBIDDEN_HOST' };
-  if (!isAllowedHost(parsed.hostname)) return { ok: false, error: `Host "${parsed.hostname}" nggak diizinkan`, code: 'FORBIDDEN_HOST' };
+  if (raw.length > 2048) {
+    return { ok: false, error: 'URL terlalu panjang', code: 'BAD_REQUEST' };
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return { ok: false, error: 'Invalid URL', code: 'BAD_REQUEST' };
+  }
+  if (parsed.protocol !== 'https:') {
+    return { ok: false, error: `Protocol "${parsed.protocol}" nggak diizinkan`, code: 'FORBIDDEN_PROTOCOL' };
+  }
+  if (isPrivateHostname(parsed.hostname)) {
+    return { ok: false, error: 'Host privat nggak diizinkan', code: 'FORBIDDEN_HOST' };
+  }
+  if (!isAllowedHost(parsed.hostname)) {
+    return { ok: false, error: `Host "${parsed.hostname}" nggak diizinkan`, code: 'FORBIDDEN_HOST' };
+  }
   return { ok: true, parsed };
 }
 
@@ -137,13 +182,29 @@ export async function GET(request: NextRequest) {
 
   try {
     const res = await fetchWithRetry(target.toString(), referer, 2, 15000);
-    if (!res.ok) return NextResponse.json({ success: false, error: { message: `Upstream error (${res.status})`, code: 'UPSTREAM_ERROR' } }, { status: 502 });
-    
+
+    if (!res.ok) {
+      return NextResponse.json(
+        { success: false, error: { message: `Upstream error (${res.status})`, code: 'UPSTREAM_ERROR' } },
+        { status: 502 }
+      );
+    }
+
     const contentType = res.headers.get('content-type') || 'image/jpeg';
-    if (!contentType.startsWith('image/')) return NextResponse.json({ success: false, error: { message: 'Response bukan gambar', code: 'INVALID_CONTENT' } }, { status: 502 });
-    
+    if (!contentType.startsWith('image/')) {
+      return NextResponse.json(
+        { success: false, error: { message: 'Response bukan gambar', code: 'INVALID_CONTENT' } },
+        { status: 502 }
+      );
+    }
+
     const arrayBuffer = await res.arrayBuffer();
-    if (arrayBuffer.byteLength > 10 * 1024 * 1024) return NextResponse.json({ success: false, error: { message: 'Gambar kegedean (>10MB)', code: 'TOO_LARGE' } }, { status: 413 });
+    if (arrayBuffer.byteLength > 10 * 1024 * 1024) {
+      return NextResponse.json(
+        { success: false, error: { message: 'Gambar kegedean (>10MB)', code: 'TOO_LARGE' } },
+        { status: 413 }
+      );
+    }
 
     return new NextResponse(arrayBuffer, {
       status: 200,
@@ -157,6 +218,9 @@ export async function GET(request: NextRequest) {
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Unknown error';
     console.error(`[IMAGE-PROXY] Fetch failed for ${target.hostname}: ${message}`);
-    return NextResponse.json({ success: false, error: { message: 'Proxy error', code: 'PROXY_ERROR' } }, { status: 502 });
+    return NextResponse.json(
+      { success: false, error: { message: 'Proxy error: nggak bisa akses gambar dari server', code: 'PROXY_ERROR' } },
+      { status: 502 }
+    );
   }
 }

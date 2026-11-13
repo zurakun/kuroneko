@@ -6,8 +6,13 @@ import {
   getSourceClient,
   setSourceClient,
   SOURCE_INFO,
+  PUBLIC_SOURCES,
 } from '@/lib/source-cookie-client';
 import type { SourceId } from '@/lib/sources/types';
+
+// Hanya server publik yang tampil di menu. Server hidden (manhwadesu)
+// diakses lewat URL rahasia + password.
+const SOURCE_LIST = PUBLIC_SOURCES;
 
 export function SourcePicker() {
   const router = useRouter();
@@ -21,6 +26,11 @@ export function SourcePicker() {
   }, []);
 
   const handleSelect = (source: SourceId) => {
+    // Keluar dari server hidden = cabut token aksesnya juga.
+    if (current === 'manhwadesu' && source !== 'manhwadesu') {
+      fetch('/api/hidden/login', { method: 'DELETE' }).catch(() => {});
+    }
+
     setSourceClient(source);
     setCurrent(source);
     setOpen(false);
@@ -58,7 +68,12 @@ export function SourcePicker() {
           />
           <div className="source-picker-menu" role="menu">
             <div className="source-picker-label">Pilih server</div>
-            {(['komiku', 'shinigami'] as SourceId[]).map((id) => (
+            {current === 'manhwadesu' && (
+              <p className="source-picker-note">
+                Server hidden aktif 🔒 — pilih server lain untuk keluar.
+              </p>
+            )}
+            {SOURCE_LIST.map((id) => (
               <button
                 key={id}
                 type="button"

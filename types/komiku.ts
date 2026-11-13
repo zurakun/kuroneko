@@ -1,3 +1,6 @@
+/** Ketelitian data tanggal yang tersedia dari sumber. */
+export type DatePrecision = 'date' | 'datetime';
+
 export interface ComicCard {
   title: string;
   slug: string;
@@ -8,6 +11,7 @@ export interface ComicCard {
   meta: string;
   type?: string;
   latest_chapter_time?: number;
+  latest_chapter_precision?: DatePrecision;
 }
 
 export interface HomeResult {
@@ -71,6 +75,9 @@ export interface ComicDetail {
   total_chapters: number;
   chapters: ChapterLink[];
   last_updated?: number;
+  last_updated_precision?: DatePrecision;
+  /** Satuan daftar isi: "chapter" (Komiku/Shinigami) atau "episode" (Webtoon). */
+  chapter_unit?: 'chapter' | 'episode';
 }
 
 export interface ChapterResult {
