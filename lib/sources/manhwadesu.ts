@@ -170,14 +170,14 @@ async function getChapter(slug: string): Promise<ChapterResult> {
   const prev_chapter_url =
     prevSlug !== null
       ? `/baca/${prevSlug}`
-      : Number.isFinite(num) && num > 1
+      : !(data as any).at_first_chapter && Number.isFinite(num) && num > 1
         ? `/baca/${base}-chapter-${num - 1}`
         : null;
 
   const next_chapter_url =
     nextSlug !== null
       ? `/baca/${nextSlug}`
-      : Number.isFinite(num)
+      : !(data as any).at_latest_chapter && Number.isFinite(num)
         ? `/baca/${base}-chapter-${num + 1}`
         : null;
 

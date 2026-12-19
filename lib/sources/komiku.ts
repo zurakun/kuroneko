@@ -1,5 +1,5 @@
 import * as cheerio from 'cheerio';
-import { upstreamFetch } from '@/lib/upstream-fetch';
+import { upstreamFetch, fetchViaReader } from '@/lib/upstream-fetch';
 import type {
   ComicCard,
   HomeResult,
@@ -71,6 +71,10 @@ async function fetchHtml(
       });
 
       if (!res.ok) {
+        if (res.status === 403 || res.status === 429 || res.status >= 500) {
+          const proxied = await fetchViaReader(url);
+          if (proxied) return proxied;
+        }
         throw new Error(`HTTP ${res.status} for ${url}`);
       }
 

@@ -46,3 +46,37 @@ export async function upstreamFetch(
   } as any);
   return res as unknown as Response;
 }
+
+// Gateway baca (r.jina.ai) untuk upstream yang memblokir IP datacenter.
+// Dipakai hanya sebagai fallback saat request langsung ditolak.
+export async function fetchViaReader(
+  url: string,
+  format: 'html' | 'text' = 'html'
+): Promise<string | null> {
+  try {
+    const res = await upstreamFetch(`https://r.jina.ai/${url}`, {
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        Accept: 'text/plain,*/*',
+        'X-Return-Format': format,
+      },
+      redirect: 'follow',
+      signal: AbortSignal.timeout(25_000),
+    });
+    if (!res.ok) return null;
+    const text = await res.text();
+    if (!text || text.length < 32) return null;
+    const head = text.slice(0, 2500);
+    if (
+      /Just a moment|challenge-platform|Attention Required|403 Forbidden|cf-mitigated/i.test(
+        head
+      )
+    ) {
+      return null;
+    }
+    return text;
+  } catch {
+    return null;
+  }
+}
