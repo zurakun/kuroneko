@@ -1,26 +1,33 @@
-import { Suspense } from 'react';
+import { Suspense, type ReactNode } from 'react';
 import Link from 'next/link';
 import { ComicGrid } from '@/components/comic-grid';
 import { HomeHistorySection } from '@/components/home-history-section';
+import { PopularHero, type HeroItem } from '@/components/popular-hero';
 import { getSourceFromCookie } from '@/lib/source-cookie';
 import { getSource } from '@/lib/sources';
 import type { SourceId } from '@/lib/sources/types';
+import { slugWithSource } from '@/lib/sources/utils';
 
 export default async function HomePage() {
   const sourceId = await getSourceFromCookie();
+  const history = <HomeHistorySection sourceId={sourceId} />;
 
   return (
-    <main className="container-page py-8 md:py-12">
-      <HomeHistorySection sourceId={sourceId} />
-
-      <Suspense fallback={<HomeSkeleton />}>
-        <HomeContent sourceId={sourceId} />
+    <main className="container-page py-6 md:py-12">
+      <Suspense fallback={<HomeSkeleton history={history} />}>
+        <HomeContent sourceId={sourceId} history={history} />
       </Suspense>
     </main>
   );
 }
 
-async function HomeContent({ sourceId }: { sourceId: SourceId }) {
+async function HomeContent({
+  sourceId,
+  history,
+}: {
+  sourceId: SourceId;
+  history: ReactNode;
+}) {
   const source = getSource(sourceId);
 
   let latest: any[] = [];
@@ -32,24 +39,45 @@ async function HomeContent({ sourceId }: { sourceId: SourceId }) {
     popular = data.popular ?? [];
   } catch {
     return (
-      <div className="empty-state">
-        Server lagi sibuk. Coba lagi bentar.
-      </div>
+      <>
+        {history}
+        <div className="empty-state">
+          Server lagi sibuk. Coba lagi bentar.
+        </div>
+      </>
     );
   }
 
   if (latest.length === 0 && popular.length === 0) {
     return (
-      <div className="empty-state">
-        Belum ada data dari server ini. Coba server lain, atau kembali lagi
-        nanti.
-      </div>
+      <>
+        {history}
+        <div className="empty-state">
+          Belum ada data dari server ini. Coba server lain, atau kembali lagi
+          nanti.
+        </div>
+      </>
     );
   }
 
+  // Peringkat 1-3 dari daftar populer untuk banner di atas.
+  const heroItems: HeroItem[] = popular.slice(0, 3).map((comic) => ({
+    href: `/komik/${encodeURIComponent(slugWithSource(sourceId, comic.slug))}`,
+    title: comic.title,
+    cover: comic.thumbnail
+      ? `/api/image-proxy?url=${encodeURIComponent(comic.thumbnail)}`
+      : '',
+    label: comic.genre || comic.type || '',
+    meta: comic.total_chapters || '',
+  }));
+
   return (
     <>
-      <section className="section" style={{ marginTop: 0 }}>
+      <PopularHero items={heroItems} />
+
+      {history}
+
+      <section className="section">
         <div className="section-header">
           <h2 className="section-title">Baru masuk</h2>
           <Link href="/latest" className="section-header-link">
@@ -74,9 +102,15 @@ async function HomeContent({ sourceId }: { sourceId: SourceId }) {
   );
 }
 
-function HomeSkeleton() {
+function HomeSkeleton({ history }: { history: ReactNode }) {
   return (
     <>
+      <div className="hero">
+        <div className="hero-skeleton skeleton" />
+      </div>
+
+      {history}
+
       {[1, 2].map((section) => (
         <section key={section} className="section">
           <div className="section-header">

@@ -12,7 +12,7 @@ const cspDirectives = [
   "manifest-src 'self' https://vercel.com https://*.vercel.app",
   
   // Script dari self, inline (Next.js), Google Analytics, dan Vercel Live
-  "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://www.googletagmanager.com https://www.google-analytics.com https://vercel.live",
+  "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://www.googletagmanager.com https://www.google-analytics.com https://vercel.live https://apis.google.com",
   
   // Style dari self, inline (Tailwind), dan Google Fonts
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
@@ -24,7 +24,10 @@ const cspDirectives = [
   "font-src 'self' data: https://fonts.gstatic.com https://fonts.googleapis.com",
   
   // Koneksi API ke Komiku, WebSocket (dev), Google Analytics, dan Vercel Live
-  "connect-src 'self' https://komiku.online ws: wss: https://fonts.googleapis.com https://fonts.gstatic.com https://www.google-analytics.com https://analytics.google.com https://*.google-analytics.com https://*.analytics.google.com https://vercel.live",
+  "connect-src 'self' https://komiku.online ws: wss: https://fonts.googleapis.com https://fonts.gstatic.com https://www.google-analytics.com https://analytics.google.com https://*.google-analytics.com https://*.analytics.google.com https://vercel.live https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com",
+
+  // Login Firebase (popup Google) butuh iframe dari domain auth Firebase
+  "frame-src 'self' https://*.firebaseapp.com https://*.web.app https://accounts.google.com",
   
   "frame-ancestors 'none'",
   "object-src 'none'",
@@ -74,6 +77,12 @@ const securityHeaders = [
 // NEXT CONFIG
 // ============================================================
 const nextConfig: NextConfig = {
+  // Kunci root ke folder project supaya watcher tidak menyisir seluruh drive
+  // (penyebab warning Watchpack EINVAL: 'E:\\pagefile.sys' di Windows).
+  turbopack: {
+    root: process.cwd(),
+  },
+
   // Sembunyiin "X-Powered-By: Next.js"
   poweredByHeader: false,
 
@@ -96,6 +105,7 @@ const nextConfig: NextConfig = {
     'localhost',
     '127.0.0.1',
     '10.159.122.107',
+    '10.200.5.107',
   ],
 
   // Header rules

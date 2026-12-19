@@ -4,11 +4,14 @@ import { Fraunces, Inter } from 'next/font/google';
 import { ThemeProvider } from '@/components/theme-provider';
 import { Navbar } from '@/components/navbar';
 import { Footer } from '@/components/footer';
-import { ScrollToTop } from '@/components/scroll-to-top';
 import { DonateModal } from '@/components/donate-modal';
 import { GoogleAnalytics } from '@/components/google-analytics';
 import { HiddenServerTrigger } from '@/components/hidden-server-trigger';
+import { PrefsProvider } from '@/components/prefs-provider';
+import { AuthProvider } from '@/components/auth-provider';
+import { BottomBar } from '@/components/bottom-bar';
 import './globals.css';
+import './bottom-bar.css';
 
 const fraunces = Fraunces({
   subsets: ['latin'],
@@ -117,17 +120,23 @@ export default function RootLayout({
       </head>
       <body>
         <ThemeProvider>
-          <Suspense fallback={<NavbarSkeleton />}>
-            <Navbar />
-          </Suspense>
-          <div className="site-content">{children}</div>
-          <Footer />
-          <ScrollToTop />
-          <DonateModal />
-          <GoogleAnalytics />
-          <Suspense fallback={null}>
-            <HiddenServerTrigger />
-          </Suspense>
+          <PrefsProvider>
+            <AuthProvider>
+              <Suspense fallback={<NavbarSkeleton />}>
+                <Navbar />
+              </Suspense>
+              <div className="site-content">{children}</div>
+              <Footer />
+              <Suspense fallback={null}>
+                <BottomBar />
+              </Suspense>
+              <DonateModal />
+              <GoogleAnalytics />
+              <Suspense fallback={null}>
+                <HiddenServerTrigger />
+              </Suspense>
+            </AuthProvider>
+          </PrefsProvider>
         </ThemeProvider>
       </body>
     </html>

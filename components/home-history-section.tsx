@@ -26,11 +26,11 @@ export function HomeHistorySection({ sourceId }: HomeHistorySectionProps) {
       <div className="section-header">
         <h2 className="section-title">Lanjut baca</h2>
         <Link href="/riwayat" className="section-header-link">
-          Semua
+          Lihat selengkapnya
           <span className="arrow" aria-hidden="true">→</span>
         </Link>
       </div>
-      <HistoryList sourceId={sourceId} limit={6} />
+      <HistoryList sourceId={sourceId} limit={1} featured />
     </section>
   );
 }

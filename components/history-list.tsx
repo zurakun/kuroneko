@@ -15,12 +15,14 @@ interface HistoryListProps {
   sourceId: SourceId;
   limit?: number;
   showClearButton?: boolean;
+  featured?: boolean;
 }
 
 export function HistoryList({
   sourceId,
   limit,
   showClearButton = false,
+  featured = false,
 }: HistoryListProps) {
   const [items, setItems] = useState<HistoryItem[]>([]);
   const [mounted, setMounted] = useState(false);
@@ -74,7 +76,7 @@ export function HistoryList({
         </div>
       )}
 
-      <ul className="history-list">
+      <ul className={`history-list ${featured ? 'history-list-featured' : ''}`}>
         {items.map((item) => {
           const hasProgress =
             item.scrollPercent > 5 && item.scrollPercent < 95;
@@ -132,6 +134,12 @@ export function HistoryList({
                       </span>
                     )}
                   </p>
+                  {featured && (
+                    <span className="history-cta">
+                      <span>Lanjut baca</span>
+                      <ArrowRightIcon />
+                    </span>
+                  )}
                 </div>
 
                 <button
@@ -149,6 +157,14 @@ export function HistoryList({
         })}
       </ul>
     </>
+  );
+}
+
+function ArrowRightIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M5 12h14M13 6l6 6-6 6" />
+    </svg>
   );
 }
 

@@ -13,9 +13,8 @@ export default async function RiwayatPage() {
   return (
     <main className="container-page py-8 md:py-12">
       <header className="mb-10">
-        <p className="caps text-[var(--muted)]">Akun</p>
         <h1
-          className="section-title mt-2"
+          className="section-title"
           style={{ fontSize: 'var(--text-3xl)' }}
         >
           Riwayat baca

@@ -11,13 +11,30 @@ import type {
 } from '@/types/komiku';
 import type { Source } from './types';
 import { parseDate, formatDateShort } from '@/lib/parse-date';
-import { fetchLog, fetchWarn } from '@/lib/log';
+import { fetchError, fetchLog, fetchWarn } from '@/lib/log';
 
 // ============================================================
 // SHINIGAMI — Pakai API resmi
 // ============================================================
-const API_BASE = 'https://api.shngm.io/v1';
-const SITE_URL = 'https://11.shinigami.asia';
+// Domain Shinigami sering pindah. Bisa di-override lewat .env.local:
+//   SHINIGAMI_API_BASE=https://api.contoh.io/v1
+//   SHINIGAMI_SITE_URL=https://s1.contoh.mx
+// Urutan API: env → domain baru → domain lama (dicoba berurutan kalau gagal).
+const API_BASES = [
+  process.env.SHINIGAMI_API_BASE,
+  'https://api.shinigami.io/v1',
+  'https://api.shngm.io/v1',
+]
+  .filter((b): b is string => !!b)
+  .map((b) => b.replace(/\/+$/, ''))
+  .filter((b, i, arr) => arr.indexOf(b) === i);
+
+// Domain API yang terakhir berhasil, dicoba paling dulu di request berikutnya.
+let lastGoodBase: string | null = null;
+
+const SITE_URL = (
+  process.env.SHINIGAMI_SITE_URL || 'https://s1.shinigami.mx'
+).replace(/\/+$/, '');
 const CDN_URL = 'https://assets.shngm.id';
 
 const DEFAULT_HEADERS = {
@@ -69,52 +86,57 @@ function mapGenre(slug: string): string {
 async function fetchJson(path: string, retries = 2): Promise<any> {
   let lastError: unknown = null;
 
+  // Domain yang terakhir berhasil dicoba duluan.
+  const bases = lastGoodBase
+    ? [lastGoodBase, ...API_BASES.filter((b) => b !== lastGoodBase)]
+    : API_BASES;
+
   for (let attempt = 0; attempt <= retries; attempt++) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 20000);
+    for (const base of bases) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 12000);
 
-    try {
-      const url = `${API_BASE}${path}`;
-      fetchLog(
-        `[shinigami] ${attempt > 0 ? `retry #${attempt} ` : ''}GET ${url}`
-      );
+      try {
+        const url = `${base}${path}`;
+        fetchLog(
+          `[shinigami] ${attempt > 0 ? `retry #${attempt} ` : ''}GET ${url}`
+        );
 
-      const res = await fetch(url, {
-        headers: DEFAULT_HEADERS,
-        signal: controller.signal,
-      });
+        const res = await fetch(url, {
+          headers: DEFAULT_HEADERS,
+          signal: controller.signal,
+        });
 
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status} for ${url}`);
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status} for ${url}`);
+        }
+
+        const json = await res.json();
+
+        if (json.retcode !== undefined && json.retcode !== 0) {
+          throw new Error(json.message || `retcode ${json.retcode}`);
+        }
+
+        lastGoodBase = base;
+        return json;
+      } catch (err) {
+        lastError = err;
+        fetchWarn(
+          `[shinigami] ${base} gagal (percobaan ${attempt + 1}/${retries + 1}):`,
+          err instanceof Error ? err.message : err
+        );
+      } finally {
+        clearTimeout(timer);
       }
+    }
 
-      const json = await res.json();
-
-      if (json.retcode !== undefined && json.retcode !== 0) {
-        throw new Error(json.message || `retcode ${json.retcode}`);
-      }
-
-      return json;
-    } catch (err) {
-      lastError = err;
-      fetchWarn(
-        `[shinigami] attempt ${attempt + 1}/${retries + 1} failed:`,
-        err instanceof Error ? err.message : err
-      );
-
-      // 4xx tidak akan berubah walau diulang.
-      if (err instanceof Error && /HTTP 4\d\d/.test(err.message)) {
-        throw err;
-      }
-
-      if (attempt < retries) {
-        await new Promise((r) => setTimeout(r, 500 * (attempt + 1)));
-      }
-    } finally {
-      clearTimeout(timer);
+    if (attempt < retries) {
+      await new Promise((r) => setTimeout(r, 700 * (attempt + 1)));
     }
   }
 
+  // Selalu tercatat (tidak tergantung DEBUG_FETCH) supaya error asli kelihatan.
+  fetchError('[shinigami] semua domain API gagal:', lastError);
   throw lastError;
 }
 
@@ -243,28 +265,58 @@ async function detailManga(id: string): Promise<any> {
 
 async function listChapters(id: string): Promise<any[]> {
   const out: any[] = [];
-  const size = 100;
-  for (let page = 1; page <= 60; page++) {
-    const json = await fetchJson(
-      `/chapter/${id}/list?` +
-        qs({
-          page,
-          page_size: size,
-          sort_by: 'chapter_number',
-          sort_order: 'desc',
-        })
-    );
+  const seen = new Set<string>();
+  const limit = 2000;
+  let cursor: string | undefined;
+
+  // API baru pakai cursor (`limit` + `cursor`), API lama pakai halaman
+  // (`page_size` + `page`). Dukung keduanya supaya tidak terpotong 12 chapter.
+  for (let page = 1; page <= 100; page++) {
+    const params: Record<string, any> = {
+      limit,
+      page_size: 100,
+      sort_by: 'chapter_number',
+      sort_order: 'desc',
+    };
+    if (cursor) params.cursor = cursor;
+    else params.page = page;
+
+    const json = await fetchJson(`/chapter/${id}/list?` + qs(params));
     const rows = Array.isArray(json.data) ? json.data : [];
-    out.push(...rows);
+
+    for (const row of rows) {
+      const key = row?.chapter_id || row?.id;
+      if (key) {
+        if (seen.has(key)) continue;
+        seen.add(key);
+      }
+      out.push(row);
+    }
+
+    if (!rows.length) break;
+
+    const nextCursor =
+      typeof json.meta?.next_cursor === 'string' && json.meta.next_cursor
+        ? json.meta.next_cursor
+        : undefined;
+
+    if (nextCursor) {
+      if (nextCursor === cursor) break;
+      cursor = nextCursor;
+      continue;
+    }
+
+    if (cursor) break;
 
     const totalPage = json.meta?.total_page || json.meta?.total_pages;
-    if (
-      !rows.length ||
-      rows.length < size ||
-      (totalPage && page >= totalPage)
-    ) {
-      break;
+    if (totalPage) {
+      if (page >= totalPage) break;
+      continue;
     }
+
+    if (json.meta?.has_next === false) break;
+    if (json.meta?.has_next === true) continue;
+    if (rows.length < 100) break;
   }
   return out;
 }

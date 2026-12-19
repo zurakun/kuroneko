@@ -7,6 +7,7 @@ import { parseSlugWithFallback, slugWithSource } from '@/lib/sources/utils';
 import { hasHiddenAccess } from '@/lib/hidden-access';
 import { ChapterAccordion } from '@/components/chapter-accordion';
 import { ChapterTime } from '@/components/chapter-time';
+import { BookmarkButton } from '@/components/bookmark-button';
 import type { Metadata } from 'next';
 import type { Genre } from '@/types/komiku';
 import type { SourceId } from '@/lib/sources/types';
@@ -60,7 +61,7 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
 
 export default function KomikDetailPage({ params }: PageProps) {
   return (
-    <main className="container-page py-8 md:py-12">
+    <main className="container-page py-8 md:py-12 detail-page">
       <Suspense fallback={<DetailSkeleton />}>
         <DetailContent params={params} />
       </Suspense>
@@ -87,6 +88,12 @@ async function DetailContent({ params }: PageProps) {
 
   return (
     <>
+      {coverUrl && (
+        <div className="detail-ambient" aria-hidden="true">
+          <img src={coverUrl} alt="" />
+        </div>
+      )}
+
       <div className="detail-hero">
         <div className="detail-cover">
           {coverUrl ? (
@@ -126,6 +133,15 @@ async function DetailContent({ params }: PageProps) {
                   Chapter terbaru
                 </Link>
               )}
+
+            <BookmarkButton
+              sourceId={sourceId}
+              komikSlug={slug}
+              title={detail.title}
+              cover={detail.thumbnail || ''}
+              type={detail.type || ''}
+              totalChapters={detail.total_chapters || 0}
+            />
           </div>
 
           <div className="info-table">
