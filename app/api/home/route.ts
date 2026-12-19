@@ -5,6 +5,8 @@ import { getSource } from '@/lib/sources';
 import { isHiddenSourceBlocked } from '@/lib/hidden-access';
 import type { SourceId } from '@/lib/sources/types';
 
+export const maxDuration = 60;
+
 export async function GET(request: NextRequest) {
   const ip = getClientIp(request);
   const limit = rateLimit({

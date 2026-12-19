@@ -6,6 +6,8 @@ import { parsePage } from '@/lib/validate';
 import { isHiddenSourceBlocked } from '@/lib/hidden-access';
 import type { SourceId } from '@/lib/sources/types';
 
+export const maxDuration = 60;
+
 export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ type: string }> }

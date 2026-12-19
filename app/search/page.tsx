@@ -8,6 +8,8 @@ interface PageProps {
   searchParams: Promise<{ q?: string; page?: string }>;
 }
 
+export const maxDuration = 60;
+
 export const metadata = {
   title: 'Cari Komik',
 };
@@ -56,7 +58,8 @@ async function SearchResults({ searchParams }: PageProps) {
     const sourceId = await getSourceFromCookie();
     const source = getSource(sourceId);
     data = await source.search(keyword, { page });
-  } catch {
+  } catch (err) {
+    console.error('[search] gagal memuat sumber', err);
     return (
       <div className="empty-state">
         Server lagi sibuk. Coba lagi bentar.

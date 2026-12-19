@@ -8,7 +8,12 @@
 // kita jatuh ke default supaya scraper tidak memanggil dirinya
 // sendiri (bisa bikin loop request tanpa henti).
 // ============================================================
-export const DEFAULT_MANHWADESU_BASE = 'https://manhwadesu.rest';
+export const DEFAULT_MANHWADESU_BASE = 'https://manhwadesu.email';
+
+// Domain lama yang sudah dialihkan permanen (301) ke domain baru.
+const LEGACY_BASE_HOSTS: Record<string, string> = {
+  'manhwadesu.rest': 'https://manhwadesu.email',
+};
 
 function isPrivateHost(hostname: string): boolean {
   const host = hostname.toLowerCase();
@@ -29,6 +34,35 @@ function isPrivateHost(hostname: string): boolean {
   return false;
 }
 
+/** Host aplikasi sendiri (domain publik / deployment Vercel). */
+function isOwnAppHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/^www\./, '');
+  if (host === 'vercel.app' || host.endsWith('.vercel.app')) return true;
+  if (host.endsWith('.vercel.sh')) return true;
+
+  const candidates = [
+    process.env.NEXT_PUBLIC_SITE_URL,
+    process.env.VERCEL_URL,
+    process.env.VERCEL_PROJECT_PRODUCTION_URL,
+    process.env.VERCEL_BRANCH_URL,
+  ];
+
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    try {
+      const url = new URL(
+        /^https?:\/\//i.test(candidate) ? candidate : `https://${candidate}`
+      );
+      const own = url.hostname.toLowerCase().replace(/^www\./, '');
+      if (host === own) return true;
+    } catch {
+      // abaikan env yang bukan URL
+    }
+  }
+
+  return false;
+}
+
 export function getManhwadesuBaseUrl(): string {
   const raw = (process.env.MANHWADESU_BASE_URL || '').trim();
   if (!raw) return DEFAULT_MANHWADESU_BASE;
@@ -43,13 +77,16 @@ export function getManhwadesuBaseUrl(): string {
       return DEFAULT_MANHWADESU_BASE;
     }
 
-    if (isPrivateHost(url.hostname)) {
+    if (isPrivateHost(url.hostname) || isOwnAppHost(url.hostname)) {
       console.warn(
-        '[manhwadesu] MANHWADESU_BASE_URL mengarah ke host lokal/privat — ' +
+        '[manhwadesu] MANHWADESU_BASE_URL mengarah ke host lokal/aplikasi sendiri — ' +
           'pakai default. Isi dengan domain situs komik upstream, bukan URL aplikasi.'
       );
       return DEFAULT_MANHWADESU_BASE;
     }
+
+    const legacy = LEGACY_BASE_HOSTS[url.hostname.toLowerCase()];
+    if (legacy) return legacy;
 
     // Buang query/hash/path: scraper butuh origin murni.
     return url.origin;

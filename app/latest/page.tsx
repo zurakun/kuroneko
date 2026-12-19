@@ -9,6 +9,8 @@ interface PageProps {
   searchParams: Promise<{ page?: string }>;
 }
 
+export const maxDuration = 60;
+
 export const metadata: Metadata = {
   title: 'Baru Masuk',
   description: 'Komik terbaru di Kuroneko.',
@@ -33,7 +35,8 @@ async function LatestContent({ searchParams }: PageProps) {
     const sourceId = await getSourceFromCookie();
     const source = getSource(sourceId);
     data = await source.getLatest(page);
-  } catch {
+  } catch (err) {
+    console.error('[latest] gagal memuat sumber', err);
     return (
       <div className="empty-state">
         Server lagi sibuk. Coba lagi bentar.

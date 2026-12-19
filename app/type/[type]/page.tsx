@@ -11,6 +11,8 @@ interface PageProps {
   searchParams: Promise<{ page?: string }>;
 }
 
+export const maxDuration = 60;
+
 const VALID_TYPES = ['manga', 'manhwa', 'manhua'];
 
 const TYPE_LABELS: Record<string, string> = {
@@ -64,7 +66,8 @@ async function TypeContent({ params, searchParams }: PageProps) {
     const sourceId = await getSourceFromCookie();
     const source = getSource(sourceId);
     data = await source.getByType(clean, { page });
-  } catch {
+  } catch (err) {
+    console.error('[type] gagal memuat sumber', clean, err);
     notFound();
   }
 

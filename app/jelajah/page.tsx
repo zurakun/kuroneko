@@ -22,6 +22,8 @@ import {
 } from '@/lib/webtoon-schedule';
 import type { ComicCard as ComicCardType } from '@/types/komiku';
 
+export const maxDuration = 60;
+
 export const metadata: Metadata = {
   title: 'Jelajah',
   description: 'Jelajahi komik berdasarkan tipe, genre, atau cari langsung.',
@@ -372,7 +374,8 @@ async function TypeResults({
   try {
     const data = await getSource(sourceId).getByType(type, { page });
     items = data.items ?? [];
-  } catch {
+  } catch (err) {
+    console.error('[jelajah] gagal memuat tipe', type, err);
     return <div className="empty-state">Server lagi sibuk. Coba lagi bentar.</div>;
   }
 
@@ -408,7 +411,8 @@ async function GenreResults({
   try {
     const data = await getSource(sourceId).getByGenre(slug, { page });
     items = data.items ?? [];
-  } catch {
+  } catch (err) {
+    console.error('[jelajah] gagal memuat genre', slug, err);
     return <div className="empty-state">Server lagi sibuk. Coba lagi bentar.</div>;
   }
 
@@ -446,7 +450,8 @@ async function ScheduleView({
   let items: ComicCardType[] = [];
   try {
     items = (await getWebtoonSchedule())[day];
-  } catch {
+  } catch (err) {
+    console.error('[jelajah] gagal memuat jadwal', day, err);
     return <div className="empty-state">Jadwal belum bisa dimuat. Coba lagi bentar.</div>;
   }
 

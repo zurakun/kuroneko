@@ -11,6 +11,8 @@ interface PageProps {
   searchParams: Promise<{ page?: string }>;
 }
 
+export const maxDuration = 60;
+
 export const metadata: Metadata = {
   title: 'Sering Dibaca',
   description: 'Komik paling populer di Kuroneko.',
@@ -36,7 +38,8 @@ async function PopularContent({ searchParams }: PageProps) {
     sourceId = await getSourceFromCookie();
     const source = getSource(sourceId);
     data = await source.getPopular({ page });
-  } catch {
+  } catch (err) {
+    console.error('[popular] gagal memuat sumber', err);
     return (
       <div className="empty-state">
         Server lagi sibuk. Coba lagi bentar.

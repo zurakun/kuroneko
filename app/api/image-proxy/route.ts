@@ -1,5 +1,8 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { getManhwadesuBaseUrl } from '@/lib/manhwadesu-base';
+import { upstreamFetch } from '@/lib/upstream-fetch';
+
+export const maxDuration = 60;
 
 const ALLOWED_HOSTS = new Set<string>([
   'static.anipop.xyz',
@@ -50,6 +53,7 @@ try {
 // CDN/gambar yang dipakai sumber hidden (termasuk cadangan yang dikenal).
 for (const host of [
   HIDDEN_HOST,
+  'manhwadesu.email',
   'manhwadesu.rest',
   'manhwadesu.wiki',
   'manhwadesu.com',
@@ -60,7 +64,7 @@ for (const host of [
   ALLOWED_HOSTS.add(host as string);
 }
 
-for (const suffix of [HIDDEN_SUFFIX, '.manhwadesu.rest', '.manhwadesu.wiki', '.gilakomik.id'].filter(Boolean)) {
+for (const suffix of [HIDDEN_SUFFIX, '.manhwadesu.email', '.manhwadesu.rest', '.manhwadesu.wiki', '.gilakomik.id'].filter(Boolean)) {
   if (!ALLOWED_SUFFIXES.includes(suffix)) ALLOWED_SUFFIXES.push(suffix);
 }
 
@@ -148,7 +152,7 @@ async function fetchWithRetry(url: string, referer: string, retries = 2, timeout
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const res = await fetch(url, {
+      const res = await upstreamFetch(url, {
         headers: {
           'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
           ...(referer ? { Referer: referer } : {}),

@@ -6,6 +6,8 @@ import { isHiddenSourceBlocked } from '@/lib/hidden-access';
 import { parsePage } from '@/lib/validate';
 import type { SourceId } from '@/lib/sources/types';
 
+export const maxDuration = 60;
+
 export async function GET(request: NextRequest) {
   const ip = getClientIp(request);
   const limit = rateLimit({ key: `popular:${ip}`, limit: 60, windowMs: 60_000 });

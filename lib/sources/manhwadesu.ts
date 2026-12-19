@@ -52,8 +52,10 @@ function mapCard(item: any): ComicCard {
 }
 
 async function getHome(): Promise<HomeResult> {
-  const data = await manhwadesu.getHome(1);
-  const popularData = await manhwadesu.getPopular().catch(() => ({ items: [] }));
+  const [data, popularData] = await Promise.all([
+    manhwadesu.getHome(1),
+    manhwadesu.getPopular().catch(() => ({ items: [] })),
+  ]);
   const items = data.items.map(mapCard);
   const popular = popularData.items.map(mapCard);
   return { total: items.length + popular.length, latest: items.slice(0, 20), popular: popular.slice(0, 20), items: [...items, ...popular] };

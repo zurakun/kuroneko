@@ -12,6 +12,8 @@ interface PageProps {
   params: Promise<{ slug: string }>;
 }
 
+export const maxDuration = 60;
+
 // Satu kali scrape per request (metadata + konten berbagi hasil yang sama).
 const loadChapter = cache(async (sourceId: SourceId, slug: string) => {
   const source = getSource(sourceId);

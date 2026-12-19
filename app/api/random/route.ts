@@ -3,6 +3,8 @@ import { withErrorHandler, rateLimited } from '@/lib/api-response';
 import { rateLimit, getClientIp } from '@/lib/rate-limit';
 import { getRandom } from '@/lib/komiku';
 
+export const maxDuration = 60;
+
 export async function GET(request: NextRequest) {
   const ip = getClientIp(request);
   const limit = rateLimit({

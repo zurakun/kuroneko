@@ -11,6 +11,8 @@ interface PageProps {
   searchParams: Promise<{ page?: string }>;
 }
 
+export const maxDuration = 60;
+
 const GENRE_LABELS: Record<string, string> = {
   aksi: 'Aksi', action: 'Action',
   komedi: 'Komedi', comedy: 'Comedy',
@@ -70,7 +72,8 @@ async function GenreContent({ params, searchParams }: PageProps) {
     const sourceId = await getSourceFromCookie();
     const source = getSource(sourceId);
     data = await source.getByGenre(slug, { page });
-  } catch {
+  } catch (err) {
+    console.error('[genre] gagal memuat sumber', slug, err);
     notFound();
   }
 

@@ -16,6 +16,8 @@ interface PageProps {
   params: Promise<{ slug: string }>;
 }
 
+export const maxDuration = 60;
+
 // Satu kali scrape per request (metadata + konten berbagi hasil yang sama).
 const loadDetail = cache(async (sourceId: SourceId, slug: string) => {
   const source = getSource(sourceId);
@@ -76,7 +78,8 @@ async function DetailContent({ params }: PageProps) {
   let detail;
   try {
     detail = await loadDetail(sourceId, slug);
-  } catch {
+  } catch (err) {
+    console.error('[komik] gagal load detail', { sourceId, slug, err });
     notFound();
   }
 

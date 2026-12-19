@@ -5,6 +5,8 @@ import { getSource } from '@/lib/sources';
 import { parseSlug } from '@/lib/sources/utils';
 import { isHiddenSourceBlocked } from '@/lib/hidden-access';
 
+export const maxDuration = 60;
+
 export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ slug: string }> }

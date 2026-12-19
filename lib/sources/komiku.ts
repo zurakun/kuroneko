@@ -1,5 +1,5 @@
 import * as cheerio from 'cheerio';
-import { Agent, fetch as undiciFetch } from 'undici';
+import { upstreamFetch } from '@/lib/upstream-fetch';
 import type {
   ComicCard,
   HomeResult,
@@ -20,8 +20,19 @@ const DEFAULT_HEADERS = {
   'User-Agent':
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
   Accept:
-    'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+    'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
   'Accept-Language': 'id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7',
+  'Cache-Control': 'no-cache',
+  Pragma: 'no-cache',
+  'Sec-Fetch-Dest': 'document',
+  'Sec-Fetch-Mode': 'navigate',
+  'Sec-Fetch-Site': 'none',
+  'Sec-Fetch-User': '?1',
+  'Upgrade-Insecure-Requests': '1',
+  'sec-ch-ua':
+    '"Chromium";v="131", "Not_A Brand";v="24", "Google Chrome";v="131"',
+  'sec-ch-ua-mobile': '?0',
+  'sec-ch-ua-platform': '"Windows"',
   Referer: 'https://komiku.online/',
 };
 
@@ -31,20 +42,6 @@ export const GENRES = [
   'ecchi', 'harem', 'shoujo', 'misteri', 'sejarah', 'ngewe', 'sihir',
   'fiksi-ilmiah', 'psikologis', 'horor', 'reinkarnasi', 'dewasa', 'tragedi',
 ];
-
-// ============================================================
-// CUSTOM AGENT — Force IPv4 + custom DNS lookup
-// ============================================================
-const agent = new Agent({
-  connect: {
-    timeout: 20000,
-    family: 4,
-  } as any,
-  headersTimeout: 25000,
-  bodyTimeout: 30000,
-  keepAliveTimeout: 30000,
-  keepAliveMaxTimeout: 60000,
-});
 
 // ============================================================
 // FETCH HELPER
@@ -67,12 +64,8 @@ async function fetchHtml(
         `[komiku] ${attempt > 0 ? `retry #${attempt} ` : ''}GET ${url}`
       );
 
-      const res = await undiciFetch(url, {
-        dispatcher: agent,
-        headers: {
-          ...DEFAULT_HEADERS,
-          Connection: 'keep-alive',
-        },
+      const res = await upstreamFetch(url, {
+        headers: DEFAULT_HEADERS,
         signal: controller.signal,
         redirect: 'follow',
       });
@@ -116,6 +109,7 @@ async function fetchHtml(
         }`
       : String(lastError);
 
+  console.error(`[komiku] fetch gagal: ${url} — ${causeMsg}`);
   throw new Error(`fetch failed: ${url} — ${causeMsg}`);
 }
 
@@ -233,10 +227,13 @@ async function getUpdateMap(): Promise<Map<string, number>> {
 }
 
 /** Isi `latest_chapter_time` untuk kartu yang belum punya tanggal. */
-async function attachUpdateDates(items: ComicCard[]): Promise<ComicCard[]> {
+async function attachUpdateDates(
+  items: ComicCard[],
+  preloadedMap?: Map<string, number>
+): Promise<ComicCard[]> {
   if (!items.length) return items;
 
-  const map = await getUpdateMap();
+  const map = preloadedMap ?? (await getUpdateMap());
   if (map.size === 0) return items;
 
   return items.map((item) => {
@@ -320,7 +317,12 @@ function parseCard($: cheerio.CheerioAPI, el: any): ComicCard {
 // FUNGSI SCRAPER
 // ============================================================
 async function getHome(): Promise<HomeResult> {
-  const html = await fetchHtml(BASE_URL);
+  // Ambil halaman utama dan sitemap tanggal secara paralel biar tidak
+  // mepet batas durasi function di Vercel.
+  const [html, updateMap] = await Promise.all([
+    fetchHtml(BASE_URL),
+    getUpdateMap().catch(() => new Map<string, number>()),
+  ]);
   const $ = cheerio.load(html);
 
   const items: ComicCard[] = [];
@@ -329,7 +331,7 @@ async function getHome(): Promise<HomeResult> {
     if (card.title) items.push(card);
   });
 
-  const enriched = await attachUpdateDates(items);
+  const enriched = await attachUpdateDates(items, updateMap);
 
   return {
     total: enriched.length,

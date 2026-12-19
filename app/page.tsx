@@ -8,6 +8,8 @@ import { getSource } from '@/lib/sources';
 import type { SourceId } from '@/lib/sources/types';
 import { slugWithSource } from '@/lib/sources/utils';
 
+export const maxDuration = 60;
+
 export default async function HomePage() {
   const sourceId = await getSourceFromCookie();
   const history = <HomeHistorySection sourceId={sourceId} />;
@@ -37,7 +39,8 @@ async function HomeContent({
     const data = await source.getHome();
     latest = data.latest ?? [];
     popular = data.popular ?? [];
-  } catch {
+  } catch (err) {
+    console.error('[home] gagal memuat sumber', sourceId, err);
     return (
       <>
         {history}
