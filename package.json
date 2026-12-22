@@ -16,7 +16,7 @@
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "server-only": "^0.0.1",
-    "undici": "^8.12.1"
+    "undici": "^7.16.0"
   },
   "devDependencies": {
     "@tailwindcss/turbopack": "^4",

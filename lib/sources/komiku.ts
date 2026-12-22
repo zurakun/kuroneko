@@ -48,9 +48,10 @@ export const GENRES = [
 // ============================================================
 async function fetchHtml(
   url: string,
-  options: { retries?: number; timeoutMs?: number } = {}
+  options: { retries?: number; timeoutMs?: number; reader?: boolean } = {}
 ): Promise<string> {
-  const retries = options.retries ?? 2;
+  const retries = options.retries ?? 1;
+  const useReader = options.reader ?? true;
   const timeoutMs = options.timeoutMs ?? 9000;
 
   let lastError: unknown = null;
@@ -71,10 +72,6 @@ async function fetchHtml(
       });
 
       if (!res.ok) {
-        if (res.status === 403 || res.status === 429 || res.status >= 500) {
-          const proxied = await fetchViaReader(url);
-          if (proxied) return proxied;
-        }
         throw new Error(`HTTP ${res.status} for ${url}`);
       }
 
@@ -90,9 +87,13 @@ async function fetchHtml(
         err instanceof Error ? err.message : err
       );
 
-      // Error 4xx (404/403) tidak akan berubah walau diulang.
-      if (err instanceof Error && /HTTP 4\d\d/.test(err.message)) {
+      // 404 memang tidak ada: langsung lempar.
+      if (err instanceof Error && /HTTP 404/.test(err.message)) {
         throw err;
+      }
+      // 4xx lain (403/429) percuma diulang: langsung ke jalur cadangan.
+      if (err instanceof Error && /HTTP 4\d\d/.test(err.message)) {
+        break;
       }
 
       if (attempt < retries) {
@@ -102,6 +103,13 @@ async function fetchHtml(
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  // Jalur cadangan (reader), cukup SEKALI setelah akses langsung gagal,
+  // termasuk saat timeout / diblokir DNS, bukan hanya saat HTTP error.
+  if (useReader) {
+    const proxied = await fetchViaReader(url);
+    if (proxied) return proxied;
   }
 
   const causeMsg =
@@ -173,7 +181,11 @@ function parseSitemapEntries(xml: string): Array<[string, number]> {
 async function buildUpdateMap(): Promise<Map<string, number>> {
   const xmlDocs = await Promise.all(
     UPDATE_SITEMAPS.map((url) =>
-      fetchHtml(url, { retries: 1, timeoutMs: UPDATE_MAP_TIMEOUT_MS }).catch(
+      fetchHtml(url, {
+        retries: 1,
+        timeoutMs: UPDATE_MAP_TIMEOUT_MS,
+        reader: false, // cuma data pelengkap, jangan buang waktu
+      }).catch(
         (err) => {
           fetchWarn(
             '[komiku] sitemap gagal dimuat:',

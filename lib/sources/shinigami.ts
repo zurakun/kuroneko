@@ -12,6 +12,7 @@ import type {
 import type { Source } from './types';
 import { parseDate, formatDateShort } from '@/lib/parse-date';
 import { fetchError, fetchLog, fetchWarn } from '@/lib/log';
+import { upstreamFetch } from '@/lib/upstream-fetch';
 
 // ============================================================
 // SHINIGAMI — Pakai API resmi
@@ -83,8 +84,10 @@ function mapGenre(slug: string): string {
 // ============================================================
 // FETCH HELPER
 // ============================================================
-async function fetchJson(path: string, retries = 2): Promise<any> {
+async function fetchJson(path: string, retries = 1): Promise<any> {
   let lastError: unknown = null;
+  // Error terakhir tiap domain, supaya log tidak cuma menampilkan yang terakhir.
+  const errors = new Map<string, string>();
 
   // Domain yang terakhir berhasil dicoba duluan.
   const bases = lastGoodBase
@@ -94,7 +97,7 @@ async function fetchJson(path: string, retries = 2): Promise<any> {
   for (let attempt = 0; attempt <= retries; attempt++) {
     for (const base of bases) {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 12000);
+      const timer = setTimeout(() => controller.abort(), 10_000);
 
       try {
         const url = `${base}${path}`;
@@ -102,7 +105,7 @@ async function fetchJson(path: string, retries = 2): Promise<any> {
           `[shinigami] ${attempt > 0 ? `retry #${attempt} ` : ''}GET ${url}`
         );
 
-        const res = await fetch(url, {
+        const res = await upstreamFetch(url, {
           headers: DEFAULT_HEADERS,
           signal: controller.signal,
         });
@@ -121,6 +124,11 @@ async function fetchJson(path: string, retries = 2): Promise<any> {
         return json;
       } catch (err) {
         lastError = err;
+        const cause = (err as any)?.cause;
+        errors.set(
+          base,
+          `${err instanceof Error ? err.message : err}${cause ? ` (${cause})` : ''}`
+        );
         fetchWarn(
           `[shinigami] ${base} gagal (percobaan ${attempt + 1}/${retries + 1}):`,
           err instanceof Error ? err.message : err
@@ -136,8 +144,9 @@ async function fetchJson(path: string, retries = 2): Promise<any> {
   }
 
   // Selalu tercatat (tidak tergantung DEBUG_FETCH) supaya error asli kelihatan.
-  fetchError('[shinigami] semua domain API gagal:', lastError);
-  throw lastError;
+  const detail = [...errors].map(([b, m]) => `${b} => ${m}`).join(' | ');
+  fetchError('[shinigami] semua domain API gagal:', detail);
+  throw new Error(`Shinigami gagal: ${detail}`, { cause: lastError });
 }
 
 function qs(o: Record<string, any>): string {
@@ -241,6 +250,8 @@ async function listManga(opts: {
     qs({
       page: opts.page || 1,
       page_size: opts.pageSize || 24,
+      limit: opts.pageSize || 24,
+      offset: ((opts.page || 1) - 1) * (opts.pageSize || 24),
       sort: opts.sort || 'latest',
       q: opts.q || '',
       format: opts.format || '',

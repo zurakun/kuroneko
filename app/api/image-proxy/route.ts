@@ -30,6 +30,7 @@ const ALLOWED_SUFFIXES = [
   '.shngm.id',
   '.shinigami.io',
   '.shinigami.mx',
+  '.shinigami.asia',
   '.shinigami.gg',
   '.pstatic.net',
   '.wp.com',
@@ -94,7 +95,7 @@ function isPrivateHostname(hostname: string): boolean {
 function getRefererFor(hostname: string): string {
   const clean = hostname.toLowerCase();
   if (clean.endsWith('.shngm.id') || clean.includes('shinigami.'))
-    return 'https://s1.shinigami.mx/';
+    return `${(process.env.SHINIGAMI_SITE_URL || 'https://s1.shinigami.mx').replace(/\/+$/, '')}/`;
   if (clean.endsWith('.pstatic.net')) return 'https://www.webtoons.com/';
   if (clean.endsWith('.wp.com')) {
     return HIDDEN_BASE.endsWith('/') ? HIDDEN_BASE : `${HIDDEN_BASE}/`;
